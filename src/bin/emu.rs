@@ -34,6 +34,9 @@ struct Emulator {
     /// video memory: 64x32 monochrome pixels
     vmem: [[bool; 64]; 32],
 
+    /// true if vmem has been changed since the last draw
+    vmem_dirty: bool,
+
     /// real-world time when delay_timer will next decrement
     next_tick: SystemTime,
 
@@ -69,6 +72,7 @@ impl Emulator {
             stack: Vec::new(),
             mem,
             vmem: [[false; 64]; 32],
+            vmem_dirty: false,
             next_tick: std::time::SystemTime::now(),
             keys_pressed: [false; 16],
             kbd_queue: VecDeque::new(),
@@ -107,6 +111,7 @@ impl Emulator {
 
     fn run(&mut self) {
         while self.waiting_for_key {
+            self.show_vmem();
             self.handle_event(self.sdl.event_pump().unwrap().wait_event());
         }
         for event in self.sdl.event_pump().unwrap().poll_iter() {
@@ -120,6 +125,30 @@ impl Emulator {
             self.next_tick += TICK;
         }
     }
+
+    fn show_vmem(&mut self) {
+        if !self.vmem_dirty {
+            return
+        }
+        self.vmem_dirty = false;
+        self.canvas.set_draw_color(Color::BLACK);
+        self.canvas.clear();
+
+        let (w, h) = self.canvas.window().drawable_size();
+        let (scalex, scaley) = (w/64, h/32);
+        for row in 0..32 {
+            for col in 0..64 {
+                if self.vmem[row as usize][col as usize] {
+                    self.canvas.set_draw_color(Color::WHITE);
+                } else {
+                    self.canvas.set_draw_color(Color::BLACK);
+                }
+                let rect = Rect::new((col*scalex) as i32+1, (row*scaley) as i32+1, scalex-2, scaley-2);
+                self.canvas.fill_rect(rect).expect("draw_rect");
+            }
+        }
+        self.canvas.present();
+    }
 }
 
 impl Consumer for Emulator {
@@ -128,15 +157,12 @@ impl Consumer for Emulator {
     }
 
     fn disp_clear(&mut self) {
-        self.canvas.set_draw_color(Color::BLACK);
-        self.canvas.clear();
-        self.canvas.present();
-
         for row in 0..32 {
             for col in 0..64 {
                 self.vmem[row][col] = false;
             }
         }
+        self.vmem_dirty = true;
         self.pc += 2;
     }
 
@@ -284,22 +310,7 @@ impl Consumer for Emulator {
                 self.vmem[by+row][bx+col] = setbit;
             }
         }
-
-        self.canvas.set_draw_color(Color::BLACK);
-        self.canvas.clear();
-
-        self.canvas.set_draw_color(Color::WHITE);
-        let (w, h) = self.canvas.window().drawable_size();
-        let (scalex, scaley) = (w/64, h/32);
-        for row in 0..32 {
-            for col in 0..64 {
-                if self.vmem[row as usize][col as usize] {
-                    let rect = Rect::new((col*scalex) as i32+1, (row*scaley) as i32+1, scalex-2, scaley-2);
-                    self.canvas.fill_rect(rect).expect("draw_rect");
-                }
-            }
-        }
-        self.canvas.present();
+        self.vmem_dirty = true;
         self.pc += 2;
     }
 
@@ -322,6 +333,7 @@ impl Consumer for Emulator {
     fn get_delay(&mut self, reg: u8) {
         if self.last_delay_timer_read == Some(self.delay_timer) {
             if let Ok(wait) = self.next_tick.duration_since(SystemTime::now()) {
+                self.show_vmem();
                 sleep(wait);
                 self.delay_timer -= 1;
                 self.next_tick += TICK;
@@ -422,7 +434,6 @@ fn main() {
     buf.append(&mut Vec::from(&FONT));
     buf.append(&mut vec![0; 512-0x50-0x50]);
     fp.read_to_end(&mut buf).expect("read");
-    println!("{} bytes read", buf.len());
 
     let sdl = sdl2::init().unwrap();
     let canvas = init_video(&sdl);
