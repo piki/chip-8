@@ -333,7 +333,7 @@ impl Consumer for Emulator {
     }
 
     fn skip_if_key(&mut self, reg: u8) {
-        if self.keys_pressed[reg as usize] {
+        if self.keys_pressed[(reg & 0xf) as usize] {
             self.pc += 4;
         } else {
             self.pc += 2;
@@ -341,7 +341,7 @@ impl Consumer for Emulator {
     }
 
     fn skip_if_not_key(&mut self, reg: u8) {
-        if self.keys_pressed[reg as usize] {
+        if self.keys_pressed[(reg & 0xf) as usize] {
             self.pc += 2;
         } else {
             self.pc += 4;
@@ -396,7 +396,7 @@ impl Consumer for Emulator {
     }
 
     fn seti_sprite(&mut self, reg: u8) {
-        self.i = 0x50 + 5 * self.v[reg as usize] as u16;
+        self.i = 0x50 + 5 * self.v[(reg & 0xf) as usize] as u16;
         self.pc += 2;
     }
 
