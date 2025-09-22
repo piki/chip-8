@@ -1,4 +1,4 @@
-use std::{io::Read, process::exit};
+use std::{io::{stdout, Read, Write}, process::exit};
 
 use chip_8::decode::{self, Consumer};
 
@@ -10,6 +10,7 @@ struct Emulator {
     sound_timer: u8,
     stack: Vec<u16>,
     mem: Vec<u8>,
+    vmem: [[bool; 64]; 32],
 }
 
 impl Emulator {
@@ -26,6 +27,7 @@ impl Emulator {
             sound_timer: 0,
             stack: Vec::new(),
             mem,
+            vmem: [[false; 64]; 32],
         }
     }
 
@@ -42,7 +44,13 @@ impl Consumer for Emulator {
     }
 
     fn disp_clear(&mut self) {
-        println!("disp_clear");  // WRITEME
+        print!("\x1b[2J");
+        stdout().flush().unwrap();
+        for row in 0..32 {
+            for col in 0..64 {
+                self.vmem[row][col] = false;
+            }
+        }
         self.pc += 2;
     }
 
@@ -172,8 +180,37 @@ impl Consumer for Emulator {
         self.pc += 2;
     }
 
-    fn draw(&mut self, r1: u8, r2: u8, imm: u8) {
-        println!("draw(V{r1:X}, V{r2:X}, {imm})");  // WRITEME
+    fn draw(&mut self, r1: u8, r2: u8, height: u8) {
+        self.v[0xf] = 0;
+        let bx = self.v[r1 as usize] as usize;
+        let by = self.v[r2 as usize] as usize;
+        for row in 0..height as usize {
+            let y = by + row;
+            if y >= 32 { continue; }
+            let bits = self.mem[(self.i + row as u16) as usize];
+            for col in 0..8 {
+                let x = bx + col;
+                if x >= 64 { continue; }
+                let setbit = (bits >> (7-col)) & 1 != 0;
+                if !setbit && self.vmem[by+row][bx+col] {
+                    self.v[0xf] = 1;
+                }
+                self.vmem[by+row][bx+col] = setbit;
+            }
+        }
+
+        print!("\x1b[2J\x1b[H");
+        for row in (0..32).step_by(2) {
+            for col in 0..64 {
+                match (self.vmem[row][col], self.vmem[row+1][col]) {
+                    (true, true) => print!("█"),
+                    (true, false) => print!("▀"),
+                    (false, true) => print!("▄"),
+                    (false, false) => print!(" "),
+                }
+            }
+            println!();
+        }
         self.pc += 2;
     }
 
@@ -247,11 +284,32 @@ impl Consumer for Emulator {
     }
 }
 
+const FONT: [u8; 80] = [
+    0xF0, 0x90, 0x90, 0x90, 0xF0, // 0
+    0x20, 0x60, 0x20, 0x20, 0x70, // 1
+    0xF0, 0x10, 0xF0, 0x80, 0xF0, // 2
+    0xF0, 0x10, 0xF0, 0x10, 0xF0, // 3
+    0x90, 0x90, 0xF0, 0x10, 0x10, // 4
+    0xF0, 0x80, 0xF0, 0x10, 0xF0, // 5
+    0xF0, 0x80, 0xF0, 0x90, 0xF0, // 6
+    0xF0, 0x10, 0x20, 0x40, 0x40, // 7
+    0xF0, 0x90, 0xF0, 0x90, 0xF0, // 8
+    0xF0, 0x90, 0xF0, 0x10, 0xF0, // 9
+    0xF0, 0x90, 0xF0, 0x90, 0x90, // A
+    0xE0, 0x90, 0xE0, 0x90, 0xE0, // B
+    0xF0, 0x80, 0x80, 0x80, 0xF0, // C
+    0xE0, 0x90, 0x90, 0x90, 0xE0, // D
+    0xF0, 0x80, 0xF0, 0x80, 0xF0, // E
+    0xF0, 0x80, 0xF0, 0x80, 0x80  // F
+];
+
 fn main() {
     let filename = std::env::args().nth(1).expect("argv[1]");
     let mut fp = std::fs::File::open(filename).expect("open");
     let mut buf: Vec<u8> = Vec::new();
-    buf.append(&mut vec![0; 512]);
+    buf.append(&mut vec![0; 0x50]);
+    buf.append(&mut Vec::from(&FONT));
+    buf.append(&mut vec![0; 512-0x50-0x50]);
     fp.read_to_end(&mut buf).expect("read");
     println!("{} bytes read", buf.len());
     let mut emu = Emulator::new(buf);

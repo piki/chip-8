@@ -99,8 +99,8 @@ impl Consumer for Disassembler {
         println!("V{reg:X} = rand() & 0x{imm:2X}");
     }
 
-    fn draw(&mut self, r1: u8, r2: u8, imm: u8) {
-        println!("draw(V{r1:X}, V{r2:X}, {imm})");
+    fn draw(&mut self, r1: u8, r2: u8, height: u8) {
+        println!("draw(V{r1:X}, V{r2:X}, {height})");
     }
 
     fn skip_if_key(&mut self, reg: u8) {

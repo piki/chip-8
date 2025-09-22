@@ -22,7 +22,7 @@ pub trait Consumer {
     fn seti(&mut self, addr: u16);
     fn jmpv0plus(&mut self, addr: u16);
     fn rand(&mut self, reg: u8, imm: u8);
-    fn draw(&mut self, r1: u8, r2: u8, imm: u8);
+    fn draw(&mut self, r1: u8, r2: u8, ht: u8);
     fn skip_if_key(&mut self, reg: u8);
     fn skip_if_not_key(&mut self, reg: u8);
     fn get_delay(&mut self, reg: u8);
