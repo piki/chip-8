@@ -236,16 +236,25 @@ impl Consumer for Emulator {
 
     fn or(&mut self, r1: u8, r2: u8) {
         self.v[r1 as usize] |= self.v[r2 as usize];
+        if r1 != 0xf {
+            self.v[0xf] = 0;
+        }
         self.pc += 2;
     }
 
     fn and(&mut self, r1: u8, r2: u8) {
         self.v[r1 as usize] &= self.v[r2 as usize];
+        if r1 != 0xf {
+            self.v[0xf] = 0;
+        }
         self.pc += 2;
     }
 
     fn xor(&mut self, r1: u8, r2: u8) {
         self.v[r1 as usize] ^= self.v[r2 as usize];
+        if r1 != 0xf {
+            self.v[0xf] = 0;
+        }
         self.pc += 2;
     }
 
