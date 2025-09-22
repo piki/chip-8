@@ -7,17 +7,24 @@ use std::{
 
 use chip_8::decode::{self, Consumer};
 use sdl2::{
-    Sdl, event::Event, keyboard::Keycode, pixels::Color, rect::Rect, render::Canvas, video::Window,
+    Sdl,
+    audio::{AudioCallback, AudioDevice, AudioSpecDesired},
+    event::Event,
+    keyboard::Keycode,
+    pixels::Color,
+    rect::Rect,
+    render::Canvas,
+    video::Window,
 };
 
-#[derive(Eq,PartialEq)]
+#[derive(Eq, PartialEq)]
 enum Blocking {
     None,
-    Halt,  // the emulator executed a self-jump infinite loop
-    WaitForKey,  // get_key was called
+    Halt,       // the emulator executed a self-jump infinite loop
+    WaitForKey, // get_key was called
     KeyPressed(u8),
     KeyReleased(u8),
-    WaitForFrame,  // draw was called
+    WaitForFrame, // draw was called
 }
 
 impl Blocking {
@@ -30,7 +37,7 @@ impl Blocking {
     }
 }
 
-struct Emulator {
+struct Emulator<T: AudioCallback> {
     /// program counter
     pc: u16,
 
@@ -61,6 +68,9 @@ struct Emulator {
     /// SDL canvas
     canvas: Canvas<Window>,
 
+    /// SDL audio device
+    audio: AudioDevice<T>,
+
     /// video memory: 64x32 monochrome pixels
     vmem: [[bool; 64]; 32],
 
@@ -75,14 +85,16 @@ struct Emulator {
 
     /// Are we blocked waiting for a display interrupt or keyboard input?
     blocked: Blocking,
-
-    /// the last value returned to get_delay.  If get_delay is called again, it sleeps until a lower value
-    /// would be returned.
-    last_delay_timer_read: Option<u8>,
 }
 
-impl Emulator {
-    fn new(sdl: Sdl, canvas: Canvas<Window>, slow: bool, mem: Vec<u8>) -> Self {
+impl<T: AudioCallback> Emulator<T> {
+    fn new(
+        sdl: Sdl,
+        canvas: Canvas<Window>,
+        audio: AudioDevice<T>,
+        slow: bool,
+        mem: Vec<u8>,
+    ) -> Self {
         let mut mem = mem;
         if mem.len() < 4096 {
             mem.append(&mut vec![0; 4096 - mem.len()]);
@@ -90,6 +102,7 @@ impl Emulator {
         Self {
             sdl,
             canvas,
+            audio,
             pc: 0x200,
             v: [0; 16],
             i: 0,
@@ -103,7 +116,6 @@ impl Emulator {
             next_tick: std::time::SystemTime::now(),
             keys_pressed: [false; 16],
             blocked: Blocking::None,
-            last_delay_timer_read: None,
         }
     }
 
@@ -155,8 +167,17 @@ impl Emulator {
                 sleep(wait);
             }
         }
-        while self.delay_timer > 0 && SystemTime::now() >= self.next_tick {
-            self.delay_timer -= 1;
+
+        while (self.delay_timer > 0 || self.sound_timer > 0) && SystemTime::now() >= self.next_tick {
+            if self.delay_timer > 0 {
+                self.delay_timer -= 1;
+            }
+            if self.sound_timer > 0 {
+                self.sound_timer -= 1;
+                if self.sound_timer == 0 {
+                    self.audio.pause();
+                }
+            }
             self.next_tick += TICK;
             if self.blocked.blocked_for_frame() {
                 self.blocked = Blocking::None;
@@ -170,7 +191,9 @@ impl Emulator {
         // println!("pc={:03X} op={:04X}", self.pc, instruction);
         decode::decode(instruction, self);
         self.show_vmem();
-        if self.slow { sleep(Duration::from_millis(1)); }
+        if self.slow {
+            sleep(Duration::from_millis(1));
+        }
     }
 
     fn show_vmem(&mut self) {
@@ -201,7 +224,7 @@ impl Emulator {
     }
 }
 
-impl Consumer for Emulator {
+impl<T: AudioCallback> Consumer for Emulator<T> {
     fn call(&mut self, addr: u16) {
         panic!("call 0x{addr:04X}");
     }
@@ -401,20 +424,10 @@ impl Consumer for Emulator {
     }
 
     fn get_delay(&mut self, reg: u8) {
-        if self.last_delay_timer_read == Some(self.delay_timer) {
-            if let Ok(wait) = self.next_tick.duration_since(SystemTime::now()) {
-                self.show_vmem();
-                sleep(wait);
-                self.delay_timer -= 1;
-                self.next_tick += TICK;
-            }
-        }
         self.v[reg as usize] = self.delay_timer;
-        self.last_delay_timer_read = if self.delay_timer > 0 {
-            Some(self.delay_timer)
-        } else {
-            None
-        };
+        if self.delay_timer > 0 {
+            self.blocked = Blocking::WaitForFrame;
+        }
         self.pc += 2;
     }
 
@@ -429,17 +442,22 @@ impl Consumer for Emulator {
     }
 
     fn delay_timer(&mut self, reg: u8) {
+        let start_timers = self.delay_timer == 0 && self.sound_timer == 0;
         self.delay_timer = self.v[reg as usize];
-        if self.delay_timer > 0 {
+        if start_timers && self.delay_timer > 0 {
             self.next_tick = SystemTime::now() + TICK;
-            self.last_delay_timer_read = Some(self.delay_timer);
         }
         self.pc += 2;
     }
 
     fn sound_timer(&mut self, reg: u8) {
+        let start_timers = self.delay_timer == 0 && self.sound_timer == 0;
         self.sound_timer = self.v[reg as usize];
-        // WRITEME: count down the sound timer and play sounds
+        if start_timers && self.sound_timer > 0 {
+            self.audio.resume();
+        } else if self.sound_timer == 0 {
+            self.audio.pause();
+        }
         self.pc += 2;
     }
 
@@ -521,8 +539,9 @@ fn main() {
 
     let sdl = sdl2::init().unwrap();
     let canvas = init_video(&sdl);
+    let audio = init_audio(&sdl);
 
-    let mut emu = Emulator::new(sdl, canvas, slow, buf);
+    let mut emu = Emulator::new(sdl, canvas, audio, slow, buf);
     loop {
         emu.run();
     }
@@ -543,4 +562,49 @@ fn init_video(sdl: &Sdl) -> Canvas<Window> {
         .into_canvas()
         .build()
         .unwrap()
+}
+
+fn init_audio(sdl: &Sdl) -> AudioDevice<SquareWave> {
+    let audio = sdl.audio().unwrap();
+
+    let desired_spec = AudioSpecDesired {
+        freq: Some(44100),
+        channels: Some(1), // mono
+        samples: None,     // default sample size
+    };
+
+    let device = audio
+        .open_playback(None, &desired_spec, |spec| {
+            // initialize the audio callback
+            SquareWave {
+                phase_inc: 500.0 / spec.freq as f32,
+                phase: 0.0,
+                volume: 0.25,
+            }
+        })
+        .unwrap();
+
+    device
+}
+
+struct SquareWave {
+    phase_inc: f32,
+    phase: f32,
+    volume: f32,
+}
+
+impl AudioCallback for SquareWave {
+    type Channel = f32;
+
+    fn callback(&mut self, out: &mut [f32]) {
+        // Generate a square wave
+        for x in out.iter_mut() {
+            *x = if self.phase <= 0.5 {
+                self.volume
+            } else {
+                -self.volume
+            };
+            self.phase = (self.phase + self.phase_inc) % 1.0;
+        }
+    }
 }
