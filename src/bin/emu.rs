@@ -1,5 +1,4 @@
 use std::{
-    collections::VecDeque,
     io::Read,
     process::exit,
     thread::sleep,
@@ -10,6 +9,20 @@ use chip_8::decode::{self, Consumer};
 use sdl2::{
     Sdl, event::Event, keyboard::Keycode, pixels::Color, rect::Rect, render::Canvas, video::Window,
 };
+
+#[derive(Eq,PartialEq)]
+enum GetKeyState {
+    None,
+    Waiting,
+    KeyPressed(u8),
+    KeyReleased(u8),
+}
+
+impl GetKeyState {
+    fn blocked(&self) -> bool {
+        matches!(self, Self::Waiting | Self::KeyPressed(_))
+    }
+}
 
 struct Emulator {
     /// program counter
@@ -54,12 +67,9 @@ struct Emulator {
     /// true for all keys currently held down
     keys_pressed: [bool; 16],
 
-    /// list of keys pressed and not yet fetched by get_key
-    kbd_queue: VecDeque<u8>,
-
     /// true if get_key has been called with an empty kbd_queue.  This causes the emulator to perform a blocking
     /// wait for key presses, instead of polling.
-    waiting_for_key: bool,
+    waiting_for_key: GetKeyState,
 
     /// the last value returned to get_delay.  If get_delay is called again, it sleeps until a lower value
     /// would be returned.
@@ -87,8 +97,7 @@ impl Emulator {
             vmem_dirty: false,
             next_tick: std::time::SystemTime::now(),
             keys_pressed: [false; 16],
-            kbd_queue: VecDeque::new(),
-            waiting_for_key: false,
+            waiting_for_key: GetKeyState::None,
             last_delay_timer_read: None,
         }
     }
@@ -108,13 +117,17 @@ impl Emulator {
             Event::KeyDown { keycode, .. } => {
                 if let Some(n) = Self::parse_keycode(keycode) {
                     self.keys_pressed[n as usize] = true;
-                    self.kbd_queue.push_back(n);
-                    self.waiting_for_key = false;
+                    if self.waiting_for_key == GetKeyState::Waiting {
+                        self.waiting_for_key = GetKeyState::KeyPressed(n);
+                    }
                 }
             }
             Event::KeyUp { keycode, .. } => {
                 if let Some(n) = Self::parse_keycode(keycode) {
                     self.keys_pressed[n as usize] = false;
+                    if self.waiting_for_key == GetKeyState::KeyPressed(n) {
+                        self.waiting_for_key = GetKeyState::KeyReleased(n);
+                    }
                 }
                 if let Some(kc) = keycode {
                     if kc.name() == "S" {
@@ -127,9 +140,13 @@ impl Emulator {
     }
 
     fn run(&mut self) {
-        while self.waiting_for_key {
+        while self.waiting_for_key.blocked() {
             self.show_vmem();
             self.handle_event(self.sdl.event_pump().unwrap().wait_event());
+        }
+        while self.delay_timer > 0 && SystemTime::now() >= self.next_tick {
+            self.delay_timer -= 1;
+            self.next_tick += TICK;
         }
         for event in self.sdl.event_pump().unwrap().poll_iter() {
             self.handle_event(event);
@@ -140,10 +157,6 @@ impl Emulator {
         decode::decode(instruction, self);
         if self.slow { sleep(Duration::from_millis(1)); }
         self.show_vmem();
-        if self.delay_timer > 0 && SystemTime::now() >= self.next_tick {
-            self.delay_timer -= 1;
-            self.next_tick += TICK;
-        }
     }
 
     fn show_vmem(&mut self) {
@@ -196,7 +209,7 @@ impl Consumer for Emulator {
     fn do_goto(&mut self, addr: u16) {
         // Sleep on trivial infinite loops, i.e., self-jumps
         if self.pc == addr {
-            self.waiting_for_key = true;
+            self.waiting_for_key = GetKeyState::Waiting;
         }
         self.pc = addr;
     }
@@ -391,11 +404,12 @@ impl Consumer for Emulator {
     }
 
     fn get_key(&mut self, reg: u8) {
-        if let Some(n) = self.kbd_queue.pop_front() {
+        if let GetKeyState::KeyReleased(n) = self.waiting_for_key {
             self.pc += 2;
             self.v[reg as usize] = n as u8;
+            self.waiting_for_key = GetKeyState::None;
         } else {
-            self.waiting_for_key = true;
+            self.waiting_for_key = GetKeyState::Waiting;
         }
     }
 
