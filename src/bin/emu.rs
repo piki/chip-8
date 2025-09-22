@@ -335,7 +335,8 @@ impl Consumer for Emulator {
     }
 
     fn skip_if_key(&mut self, reg: u8) {
-        if self.keys_pressed[(reg & 0xf) as usize] {
+        let key = self.v[reg as usize] & 0xf;
+        if self.keys_pressed[key as usize] {
             self.pc += 4;
         } else {
             self.pc += 2;
@@ -343,7 +344,8 @@ impl Consumer for Emulator {
     }
 
     fn skip_if_not_key(&mut self, reg: u8) {
-        if self.keys_pressed[(reg & 0xf) as usize] {
+        let key = self.v[reg as usize] & 0xf;
+        if self.keys_pressed[key as usize] {
             self.pc += 2;
         } else {
             self.pc += 4;
