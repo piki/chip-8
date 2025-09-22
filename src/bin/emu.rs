@@ -1,7 +1,7 @@
-use std::{collections::VecDeque, io::{stdout, Read, Write}, process::exit, thread::sleep, time::{Duration, SystemTime}};
+use std::{collections::VecDeque, io::Read, process::exit, thread::sleep, time::{Duration, SystemTime}};
 
 use chip_8::decode::{self, Consumer};
-use sdl2::{event::Event, keyboard::Keycode, pixels::Color, render::Canvas, video::Window, Sdl};
+use sdl2::{event::Event, keyboard::Keycode, pixels::Color, rect::Rect, render::Canvas, video::Window, Sdl};
 
 struct Emulator {
     /// program counter
@@ -28,6 +28,9 @@ struct Emulator {
     /// SDL handle
     sdl: Sdl,
 
+    /// SDL canvas
+    canvas: Canvas<Window>,
+
     /// video memory: 64x32 monochrome pixels
     vmem: [[bool; 64]; 32],
 
@@ -50,13 +53,14 @@ struct Emulator {
 }
 
 impl Emulator {
-    fn new(sdl: Sdl, mem: Vec<u8>) -> Self {
+    fn new(sdl: Sdl, canvas: Canvas<Window>, mem: Vec<u8>) -> Self {
         let mut mem = mem;
         if mem.len() < 4096 {
             mem.append(&mut vec![0; 4096 - mem.len()]);
         }
         Self {
             sdl,
+            canvas,
             pc: 0x200,
             v: [0; 16],
             i: 0,
@@ -124,8 +128,10 @@ impl Consumer for Emulator {
     }
 
     fn disp_clear(&mut self) {
-        print!("\x1b[2J");
-        stdout().flush().unwrap();
+        self.canvas.set_draw_color(Color::BLACK);
+        self.canvas.clear();
+        self.canvas.present();
+
         for row in 0..32 {
             for col in 0..64 {
                 self.vmem[row][col] = false;
@@ -139,9 +145,9 @@ impl Consumer for Emulator {
     }
 
     fn do_goto(&mut self, addr: u16) {
-        // Quit on trivial infinite loops, i.e., self-jumps
+        // Sleep on trivial infinite loops, i.e., self-jumps
         if self.pc == addr {
-            exit(0);
+            self.waiting_for_key = true;
         }
         self.pc = addr;
     }
@@ -279,18 +285,21 @@ impl Consumer for Emulator {
             }
         }
 
-        print!("\x1b[2J\x1b[H");
-        for row in (0..32).step_by(2) {
+        self.canvas.set_draw_color(Color::BLACK);
+        self.canvas.clear();
+
+        self.canvas.set_draw_color(Color::WHITE);
+        let (w, h) = self.canvas.window().drawable_size();
+        let (scalex, scaley) = (w/64, h/32);
+        for row in 0..32 {
             for col in 0..64 {
-                match (self.vmem[row][col], self.vmem[row+1][col]) {
-                    (true, true) => print!("█"),
-                    (true, false) => print!("▀"),
-                    (false, true) => print!("▄"),
-                    (false, false) => print!(" "),
+                if self.vmem[row as usize][col as usize] {
+                    let rect = Rect::new((col*scalex) as i32+1, (row*scaley) as i32+1, scalex-2, scaley-2);
+                    self.canvas.fill_rect(rect).expect("draw_rect");
                 }
             }
-            println!();
         }
+        self.canvas.present();
         self.pc += 2;
     }
 
@@ -334,8 +343,10 @@ impl Consumer for Emulator {
 
     fn delay_timer(&mut self, reg: u8) {
         self.delay_timer = self.v[reg as usize];
-        self.next_tick = SystemTime::now() + TICK;
-        self.last_delay_timer_read = Some(self.delay_timer);
+        if self.delay_timer > 0 {
+            self.next_tick = SystemTime::now() + TICK;
+            self.last_delay_timer_read = Some(self.delay_timer);
+        }
         self.pc += 2;
     }
 
@@ -414,20 +425,24 @@ fn main() {
     println!("{} bytes read", buf.len());
 
     let sdl = sdl2::init().unwrap();
-    let mut canvas = init_video(&sdl);
-    canvas.set_draw_color(Color::BLACK);
-    canvas.clear();
-    canvas.present();
+    let canvas = init_video(&sdl);
 
-    let mut emu = Emulator::new(sdl, buf);
+    let mut emu = Emulator::new(sdl, canvas, buf);
     loop {
         emu.run();
     }
 }
 
 fn init_video(sdl: &Sdl) -> Canvas<Window> {
-    sdl.video().unwrap()
-        .window("CHIP-8", 640 as u32, 320 as u32)
+    let video = sdl.video().unwrap();
+    let dm = video.desktop_display_mode(0).unwrap();
+
+    // Make a window 1/4 of the screen, rounded up to the nearest 64x32
+    let w = (dm.w/2 + 63) >> 6 << 6;
+    let h = (dm.h/2 + 31) >> 5 << 5;
+
+    video
+        .window("CHIP-8", w as u32, h as u32)
         .build().unwrap()
         .into_canvas().build().unwrap()
 }
