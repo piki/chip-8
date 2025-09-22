@@ -15,9 +15,9 @@ pub trait Consumer {
     fn xor(&mut self, r1: u8, r2: u8);
     fn add(&mut self, r1: u8, r2: u8);
     fn sub(&mut self, r1: u8, r2: u8);
-    fn shr1(&mut self, reg: u8);
+    fn shr1(&mut self, r1: u8, r2: u8);
     fn sub2(&mut self, r1: u8, r2: u8);
-    fn shl1(&mut self, reg: u8);
+    fn shl1(&mut self, r1: u8, r2: u8);
     fn skip_if_ne(&mut self, r1: u8, r2: u8);
     fn seti(&mut self, addr: u16);
     fn jmpv0plus(&mut self, addr: u16);
@@ -63,9 +63,9 @@ pub fn decode<T: Consumer>(instruction: u16, consumer: &mut T) {
             0x3 => consumer.xor(r1, r2),
             0x4 => consumer.add(r1, r2),
             0x5 => consumer.sub(r1, r2),
-            0x6 => consumer.shr1(r1),
+            0x6 => consumer.shr1(r1, r2),
             0x7 => consumer.sub2(r1, r2),
-            0xe => consumer.shl1(r1),
+            0xe => consumer.shl1(r1, r2),
             _ => consumer.undefined(instruction),
         },
         0x9000 if instruction & 0xf == 0 => consumer.skip_if_ne(r1, r2),

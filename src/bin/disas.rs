@@ -69,16 +69,16 @@ impl Consumer for Disassembler {
         println!("V{r1:X} -= V{r2:X}");
     }
 
-    fn shr1(&mut self, reg: u8) {
-        println!("V{reg:X} >>= 1");
+    fn shr1(&mut self, r1: u8, r2: u8) {
+        println!("V{r1:X} = V{r2:X} >> 1");
     }
 
     fn sub2(&mut self, r1: u8, r2: u8) {
         println!("V{r1:X} := V{r2:X} - V{r1:X}");
     }
 
-    fn shl1(&mut self, reg: u8) {
-        println!("V{reg:X} <<= 1");
+    fn shl1(&mut self, r1: u8, r2: u8) {
+        println!("V{r1:X} = V{r2:X} << 1");
     }
 
     fn skip_if_ne(&mut self, r1: u8, r2: u8) {

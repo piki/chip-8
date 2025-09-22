@@ -278,9 +278,9 @@ impl Consumer for Emulator {
         self.pc += 2;
     }
 
-    fn shr1(&mut self, reg: u8) {
-        let spilled = self.v[reg as usize] & 1;
-        self.v[reg as usize] >>= 1;
+    fn shr1(&mut self, r1: u8, r2: u8) {
+        let spilled = self.v[r2 as usize] & 1;
+        self.v[r1 as usize] = self.v[r2 as usize] >> 1;
         self.v[0xf] = spilled;
         self.pc += 2;
     }
@@ -292,9 +292,9 @@ impl Consumer for Emulator {
         self.pc += 2;
     }
 
-    fn shl1(&mut self, reg: u8) {
-        let spilled = (self.v[reg as usize] & 0x80) >> 7;
-        self.v[reg as usize] <<= 1;
+    fn shl1(&mut self, r1: u8, r2: u8) {
+        let spilled = (self.v[r2 as usize] & 0x80) >> 7;
+        self.v[r1 as usize] = self.v[r2 as usize] << 1;
         self.v[0xf] = spilled;
         self.pc += 2;
     }
