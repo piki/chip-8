@@ -11,16 +11,22 @@ use sdl2::{
 };
 
 #[derive(Eq,PartialEq)]
-enum GetKeyState {
+enum Blocking {
     None,
-    Waiting,
+    Halt,  // the emulator executed a self-jump infinite loop
+    WaitForKey,  // get_key was called
     KeyPressed(u8),
     KeyReleased(u8),
+    WaitForFrame,  // draw was called
 }
 
-impl GetKeyState {
-    fn blocked(&self) -> bool {
-        matches!(self, Self::Waiting | Self::KeyPressed(_))
+impl Blocking {
+    fn blocked_for_key(&self) -> bool {
+        matches!(self, Self::WaitForKey | Self::KeyPressed(_) | Self::Halt)
+    }
+
+    fn blocked_for_frame(&self) -> bool {
+        matches!(self, Self::WaitForFrame)
     }
 }
 
@@ -67,9 +73,8 @@ struct Emulator {
     /// true for all keys currently held down
     keys_pressed: [bool; 16],
 
-    /// true if get_key has been called with an empty kbd_queue.  This causes the emulator to perform a blocking
-    /// wait for key presses, instead of polling.
-    waiting_for_key: GetKeyState,
+    /// Are we blocked waiting for a display interrupt or keyboard input?
+    blocked: Blocking,
 
     /// the last value returned to get_delay.  If get_delay is called again, it sleeps until a lower value
     /// would be returned.
@@ -97,7 +102,7 @@ impl Emulator {
             vmem_dirty: false,
             next_tick: std::time::SystemTime::now(),
             keys_pressed: [false; 16],
-            waiting_for_key: GetKeyState::None,
+            blocked: Blocking::None,
             last_delay_timer_read: None,
         }
     }
@@ -117,16 +122,16 @@ impl Emulator {
             Event::KeyDown { keycode, .. } => {
                 if let Some(n) = Self::parse_keycode(keycode) {
                     self.keys_pressed[n as usize] = true;
-                    if self.waiting_for_key == GetKeyState::Waiting {
-                        self.waiting_for_key = GetKeyState::KeyPressed(n);
+                    if self.blocked == Blocking::WaitForKey {
+                        self.blocked = Blocking::KeyPressed(n);
                     }
                 }
             }
             Event::KeyUp { keycode, .. } => {
                 if let Some(n) = Self::parse_keycode(keycode) {
                     self.keys_pressed[n as usize] = false;
-                    if self.waiting_for_key == GetKeyState::KeyPressed(n) {
-                        self.waiting_for_key = GetKeyState::KeyReleased(n);
+                    if self.blocked == Blocking::KeyPressed(n) {
+                        self.blocked = Blocking::KeyReleased(n);
                     }
                 }
                 if let Some(kc) = keycode {
@@ -140,13 +145,22 @@ impl Emulator {
     }
 
     fn run(&mut self) {
-        while self.waiting_for_key.blocked() {
+        while self.blocked.blocked_for_key() {
             self.show_vmem();
             self.handle_event(self.sdl.event_pump().unwrap().wait_event());
+        }
+        if self.blocked.blocked_for_frame() {
+            if let Ok(wait) = self.next_tick.duration_since(SystemTime::now()) {
+                self.show_vmem();
+                sleep(wait);
+            }
         }
         while self.delay_timer > 0 && SystemTime::now() >= self.next_tick {
             self.delay_timer -= 1;
             self.next_tick += TICK;
+            if self.blocked.blocked_for_frame() {
+                self.blocked = Blocking::None;
+            }
         }
         for event in self.sdl.event_pump().unwrap().poll_iter() {
             self.handle_event(event);
@@ -155,8 +169,8 @@ impl Emulator {
             ((self.mem[self.pc as usize] as u16) << 8) | self.mem[self.pc as usize + 1] as u16;
         // println!("pc={:03X} op={:04X}", self.pc, instruction);
         decode::decode(instruction, self);
-        if self.slow { sleep(Duration::from_millis(1)); }
         self.show_vmem();
+        if self.slow { sleep(Duration::from_millis(1)); }
     }
 
     fn show_vmem(&mut self) {
@@ -207,9 +221,9 @@ impl Consumer for Emulator {
     }
 
     fn do_goto(&mut self, addr: u16) {
-        // Sleep on trivial infinite loops, i.e., self-jumps
+        // Sleep forever on trivial infinite loops, i.e., self-jumps
         if self.pc == addr {
-            self.waiting_for_key = GetKeyState::Waiting;
+            self.blocked = Blocking::Halt;
         }
         self.pc = addr;
     }
@@ -364,6 +378,7 @@ impl Consumer for Emulator {
             }
         }
         self.vmem_dirty = true;
+        self.blocked = Blocking::WaitForFrame;
         self.pc += 2;
     }
 
@@ -404,12 +419,12 @@ impl Consumer for Emulator {
     }
 
     fn get_key(&mut self, reg: u8) {
-        if let GetKeyState::KeyReleased(n) = self.waiting_for_key {
+        if let Blocking::KeyReleased(n) = self.blocked {
             self.pc += 2;
             self.v[reg as usize] = n as u8;
-            self.waiting_for_key = GetKeyState::None;
+            self.blocked = Blocking::None;
         } else {
-            self.waiting_for_key = GetKeyState::Waiting;
+            self.blocked = Blocking::WaitForKey;
         }
     }
 
