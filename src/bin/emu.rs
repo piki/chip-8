@@ -319,11 +319,13 @@ impl Consumer for Emulator {
                 if x >= 64 {
                     continue;
                 }
-                let setbit = (bits >> (7 - col)) & 1 != 0;
-                if !setbit && self.vmem[by + row][bx + col] {
-                    self.v[0xf] = 1;
+                let flipbit = (bits >> (7 - col)) & 1 != 0;
+                if flipbit {
+                    if self.vmem[by + row][bx + col] {
+                        self.v[0xf] = 1;
+                    }
+                    self.vmem[by + row][bx + col] ^= flipbit;
                 }
-                self.vmem[by + row][bx + col] = setbit;
             }
         }
         self.vmem_dirty = true;
