@@ -131,7 +131,7 @@ impl Emulator {
             return
         }
         self.vmem_dirty = false;
-        self.canvas.set_draw_color(Color::BLACK);
+        self.canvas.set_draw_color(Color::RGB(16, 18, 20));
         self.canvas.clear();
 
         let (w, h) = self.canvas.window().drawable_size();
@@ -139,12 +139,10 @@ impl Emulator {
         for row in 0..32 {
             for col in 0..64 {
                 if self.vmem[row as usize][col as usize] {
-                    self.canvas.set_draw_color(Color::WHITE);
-                } else {
-                    self.canvas.set_draw_color(Color::BLACK);
+                    self.canvas.set_draw_color(Color::GREY);
+                    let rect = Rect::new((col*scalex) as i32+1, (row*scaley) as i32+1, scalex-2, scaley-2);
+                    self.canvas.fill_rect(rect).expect("draw_rect");
                 }
-                let rect = Rect::new((col*scalex) as i32+1, (row*scaley) as i32+1, scalex-2, scaley-2);
-                self.canvas.fill_rect(rect).expect("draw_rect");
             }
         }
         self.canvas.present();
