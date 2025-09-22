@@ -1,7 +1,15 @@
-use std::{collections::VecDeque, io::Read, process::exit, thread::sleep, time::{Duration, SystemTime}};
+use std::{
+    collections::VecDeque,
+    io::Read,
+    process::exit,
+    thread::sleep,
+    time::{Duration, SystemTime},
+};
 
 use chip_8::decode::{self, Consumer};
-use sdl2::{event::Event, keyboard::Keycode, pixels::Color, rect::Rect, render::Canvas, video::Window, Sdl};
+use sdl2::{
+    Sdl, event::Event, keyboard::Keycode, pixels::Color, rect::Rect, render::Canvas, video::Window,
+};
 
 struct Emulator {
     /// program counter
@@ -99,13 +107,13 @@ impl Emulator {
                     self.kbd_queue.push_back(n);
                     self.waiting_for_key = false;
                 }
-            },
+            }
             Event::KeyUp { keycode, .. } => {
                 if let Some(n) = Self::parse_keycode(keycode) {
                     self.keys_pressed[n as usize] = false;
                 }
             }
-            _ => {},
+            _ => {}
         }
     }
 
@@ -117,7 +125,8 @@ impl Emulator {
         for event in self.sdl.event_pump().unwrap().poll_iter() {
             self.handle_event(event);
         }
-        let instruction = ((self.mem[self.pc as usize] as u16) << 8) | self.mem[self.pc as usize + 1] as u16;
+        let instruction =
+            ((self.mem[self.pc as usize] as u16) << 8) | self.mem[self.pc as usize + 1] as u16;
         // println!("pc={:03X} op={:04X}", self.pc, instruction);
         decode::decode(instruction, self);
         if self.delay_timer > 0 && SystemTime::now() >= self.next_tick {
@@ -128,19 +137,24 @@ impl Emulator {
 
     fn show_vmem(&mut self) {
         if !self.vmem_dirty {
-            return
+            return;
         }
         self.vmem_dirty = false;
         self.canvas.set_draw_color(Color::RGB(16, 18, 20));
         self.canvas.clear();
 
         let (w, h) = self.canvas.window().drawable_size();
-        let (scalex, scaley) = (w/64, h/32);
+        let (scalex, scaley) = (w / 64, h / 32);
         for row in 0..32 {
             for col in 0..64 {
                 if self.vmem[row as usize][col as usize] {
                     self.canvas.set_draw_color(Color::GREY);
-                    let rect = Rect::new((col*scalex) as i32+1, (row*scaley) as i32+1, scalex-2, scaley-2);
+                    let rect = Rect::new(
+                        (col * scalex) as i32 + 1,
+                        (row * scaley) as i32 + 1,
+                        scalex - 2,
+                        scaley - 2,
+                    );
                     self.canvas.fill_rect(rect).expect("draw_rect");
                 }
             }
@@ -296,16 +310,20 @@ impl Consumer for Emulator {
         let by = self.v[r2 as usize] as usize;
         for row in 0..height as usize {
             let y = by + row;
-            if y >= 32 { continue; }
+            if y >= 32 {
+                continue;
+            }
             let bits = self.mem[(self.i + row as u16) as usize];
             for col in 0..8 {
                 let x = bx + col;
-                if x >= 64 { continue; }
-                let setbit = (bits >> (7-col)) & 1 != 0;
-                if !setbit && self.vmem[by+row][bx+col] {
+                if x >= 64 {
+                    continue;
+                }
+                let setbit = (bits >> (7 - col)) & 1 != 0;
+                if !setbit && self.vmem[by + row][bx + col] {
                     self.v[0xf] = 1;
                 }
-                self.vmem[by+row][bx+col] = setbit;
+                self.vmem[by + row][bx + col] = setbit;
             }
         }
         self.vmem_dirty = true;
@@ -338,7 +356,11 @@ impl Consumer for Emulator {
             }
         }
         self.v[reg as usize] = self.delay_timer;
-        self.last_delay_timer_read = if self.delay_timer > 0 { Some(self.delay_timer) } else { None };
+        self.last_delay_timer_read = if self.delay_timer > 0 {
+            Some(self.delay_timer)
+        } else {
+            None
+        };
         self.pc += 2;
     }
 
@@ -419,10 +441,10 @@ const FONT: [u8; 80] = [
     0xF0, 0x80, 0x80, 0x80, 0xF0, // C
     0xE0, 0x90, 0x90, 0x90, 0xE0, // D
     0xF0, 0x80, 0xF0, 0x80, 0xF0, // E
-    0xF0, 0x80, 0xF0, 0x80, 0x80  // F
+    0xF0, 0x80, 0xF0, 0x80, 0x80, // F
 ];
 
-const TICK: Duration = Duration::from_micros(1000000/60);
+const TICK: Duration = Duration::from_micros(1000000 / 60);
 
 fn main() {
     let filename = std::env::args().nth(1).expect("argv[1]");
@@ -430,7 +452,7 @@ fn main() {
     let mut buf: Vec<u8> = Vec::new();
     buf.append(&mut vec![0; 0x50]);
     buf.append(&mut Vec::from(&FONT));
-    buf.append(&mut vec![0; 512-0x50-0x50]);
+    buf.append(&mut vec![0; 512 - 0x50 - 0x50]);
     fp.read_to_end(&mut buf).expect("read");
 
     let sdl = sdl2::init().unwrap();
@@ -447,11 +469,14 @@ fn init_video(sdl: &Sdl) -> Canvas<Window> {
     let dm = video.desktop_display_mode(0).unwrap();
 
     // Make a window 1/4 of the screen, rounded up to the nearest 64x32
-    let w = (dm.w/2 + 63) >> 6 << 6;
-    let h = (dm.h/2 + 31) >> 5 << 5;
+    let w = (dm.w / 2 + 63) >> 6 << 6;
+    let h = (dm.h / 2 + 31) >> 5 << 5;
 
     video
         .window("CHIP-8", w as u32, h as u32)
-        .build().unwrap()
-        .into_canvas().build().unwrap()
+        .build()
+        .unwrap()
+        .into_canvas()
+        .build()
+        .unwrap()
 }

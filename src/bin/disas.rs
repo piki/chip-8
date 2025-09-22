@@ -2,9 +2,7 @@ use std::io::Read;
 
 use chip_8::decode::{self, Consumer};
 
-struct Disassembler {
-
-}
+struct Disassembler {}
 
 impl Consumer for Disassembler {
     fn call(&mut self, addr: u16) {
@@ -153,7 +151,7 @@ impl Consumer for Disassembler {
 }
 
 fn main() {
-    let mut d = Disassembler{};
+    let mut d = Disassembler {};
     let filename = std::env::args().nth(1).expect("argv[1]");
     let mut fp = std::fs::File::open(filename).expect("open");
     let mut buf: Vec<u8> = Vec::new();

@@ -48,7 +48,7 @@ pub fn decode<T: Consumer>(instruction: u16, consumer: &mut T) {
             0x0e0 => consumer.disp_clear(),
             0x0ee => consumer.do_return(),
             _ => consumer.call(addr),
-        }
+        },
         0x1000 => consumer.do_goto(addr),
         0x2000 => consumer.do_gosub(addr),
         0x3000 => consumer.skip_if_eq_imm(r1, imm),
@@ -67,7 +67,7 @@ pub fn decode<T: Consumer>(instruction: u16, consumer: &mut T) {
             0x7 => consumer.sub2(r1, r2),
             0xe => consumer.shl1(r1),
             _ => consumer.undefined(instruction),
-        }
+        },
         0x9000 if instruction & 0xf == 0 => consumer.skip_if_ne(r1, r2),
         0xa000 => consumer.seti(addr),
         0xb000 => consumer.jmpv0plus(addr),
@@ -89,7 +89,7 @@ pub fn decode<T: Consumer>(instruction: u16, consumer: &mut T) {
             0x55 => consumer.reg_dump(r1),
             0x65 => consumer.reg_load(r1),
             _ => consumer.undefined(instruction),
-        }
+        },
         _ => consumer.undefined(instruction),
     };
 }
