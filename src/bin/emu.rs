@@ -323,8 +323,8 @@ impl Consumer for Emulator {
 
     fn draw(&mut self, r1: u8, r2: u8, height: u8) {
         self.v[0xf] = 0;
-        let bx = self.v[r1 as usize] as usize;
-        let by = self.v[r2 as usize] as usize;
+        let bx = self.v[r1 as usize] as usize % 64;
+        let by = self.v[r2 as usize] as usize % 32;
         for row in 0..height as usize {
             let y = by + row;
             if y >= 32 {
