@@ -429,14 +429,16 @@ impl Consumer for Emulator {
 
     fn reg_dump(&mut self, reg: u8) {
         for i in 0..=reg {
-            self.mem[(self.i + i as u16) as usize] = self.v[i as usize];
+            self.mem[self.i as usize] = self.v[i as usize];
+            self.i += 1;
         }
         self.pc += 2;
     }
 
     fn reg_load(&mut self, reg: u8) {
         for i in 0..=reg {
-            self.v[i as usize] = self.mem[(self.i + i as u16) as usize];
+            self.v[i as usize] = self.mem[self.i as usize];
+            self.i += 1;
         }
         self.pc += 2;
     }
