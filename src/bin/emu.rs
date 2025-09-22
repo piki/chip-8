@@ -1,25 +1,62 @@
-use std::{io::{stdout, Read, Write}, process::exit};
+use std::{collections::VecDeque, io::{stdout, Read, Write}, process::exit, thread::sleep, time::{Duration, SystemTime}};
 
 use chip_8::decode::{self, Consumer};
+use sdl2::{event::Event, keyboard::Keycode, pixels::Color, render::Canvas, video::Window, Sdl};
 
 struct Emulator {
+    /// program counter
     pc: u16,
+
+    /// 8-bit registers
     v: [u8; 16],
+
+    /// 16-bit index register
     i: u16,
+
+    /// delay timer, counts down at 60Hz once set
     delay_timer: u8,
+
+    /// sound timer, counts down at 60Hz once set
     sound_timer: u8,
+
+    /// return-address stack for gosub instructions
     stack: Vec<u16>,
+
+    /// all of memory.  fonts are stored at 0x50-0x9f, and programs begin at 0x200
     mem: Vec<u8>,
+
+    /// SDL handle
+    sdl: Sdl,
+
+    /// video memory: 64x32 monochrome pixels
     vmem: [[bool; 64]; 32],
+
+    /// real-world time when delay_timer will next decrement
+    next_tick: SystemTime,
+
+    /// true for all keys currently held down
+    keys_pressed: [bool; 16],
+
+    /// list of keys pressed and not yet fetched by get_key
+    kbd_queue: VecDeque<u8>,
+
+    /// true if get_key has been called with an empty kbd_queue.  This causes the emulator to perform a blocking
+    /// wait for key presses, instead of polling.
+    waiting_for_key: bool,
+
+    /// the last value returned to get_delay.  If get_delay is called again, it sleeps until a lower value
+    /// would be returned.
+    last_delay_timer_read: Option<u8>,
 }
 
 impl Emulator {
-    fn new(mem: Vec<u8>) -> Self {
+    fn new(sdl: Sdl, mem: Vec<u8>) -> Self {
         let mut mem = mem;
         if mem.len() < 4096 {
             mem.append(&mut vec![0; 4096 - mem.len()]);
         }
         Self {
+            sdl,
             pc: 0x200,
             v: [0; 16],
             i: 0,
@@ -28,13 +65,56 @@ impl Emulator {
             stack: Vec::new(),
             mem,
             vmem: [[false; 64]; 32],
+            next_tick: std::time::SystemTime::now(),
+            keys_pressed: [false; 16],
+            kbd_queue: VecDeque::new(),
+            waiting_for_key: false,
+            last_delay_timer_read: None,
+        }
+    }
+
+    fn parse_keycode(keycode: Option<Keycode>) -> Option<u8> {
+        if let Some(c) = keycode {
+            if c.name().len() == 1 {
+                return u8::from_str_radix(&c.name(), 16).ok();
+            }
+        }
+        None
+    }
+
+    fn handle_event(&mut self, event: Event) {
+        match event {
+            Event::Quit { .. } => exit(0),
+            Event::KeyDown { keycode, .. } => {
+                if let Some(n) = Self::parse_keycode(keycode) {
+                    self.keys_pressed[n as usize] = true;
+                    self.kbd_queue.push_back(n);
+                    self.waiting_for_key = false;
+                }
+            },
+            Event::KeyUp { keycode, .. } => {
+                if let Some(n) = Self::parse_keycode(keycode) {
+                    self.keys_pressed[n as usize] = false;
+                }
+            }
+            _ => {},
         }
     }
 
     fn run(&mut self) {
+        while self.waiting_for_key {
+            self.handle_event(self.sdl.event_pump().unwrap().wait_event());
+        }
+        for event in self.sdl.event_pump().unwrap().poll_iter() {
+            self.handle_event(event);
+        }
         let instruction = ((self.mem[self.pc as usize] as u16) << 8) | self.mem[self.pc as usize + 1] as u16;
         // println!("pc={:03X} op={:04X}", self.pc, instruction);
         decode::decode(instruction, self);
+        if self.delay_timer > 0 && SystemTime::now() >= self.next_tick {
+            self.delay_timer -= 1;
+            self.next_tick += TICK;
+        }
     }
 }
 
@@ -215,29 +295,47 @@ impl Consumer for Emulator {
     }
 
     fn skip_if_key(&mut self, reg: u8) {
-        println!("skip_if_key V{reg:X}");
-        self.pc += 2; // WRITEME: assume no key
+        if self.keys_pressed[reg as usize] {
+            self.pc += 4;
+        } else {
+            self.pc += 2;
+        }
     }
 
     fn skip_if_not_key(&mut self, reg: u8) {
-        println!("skip_if_not_key V{reg:X}");
-        self.pc += 4; // WRITEME: assume no key
+        if self.keys_pressed[reg as usize] {
+            self.pc += 2;
+        } else {
+            self.pc += 4;
+        }
     }
 
     fn get_delay(&mut self, reg: u8) {
+        if self.last_delay_timer_read == Some(self.delay_timer) {
+            if let Ok(wait) = self.next_tick.duration_since(SystemTime::now()) {
+                sleep(wait);
+                self.delay_timer -= 1;
+                self.next_tick += TICK;
+            }
+        }
         self.v[reg as usize] = self.delay_timer;
+        self.last_delay_timer_read = if self.delay_timer > 0 { Some(self.delay_timer) } else { None };
         self.pc += 2;
     }
 
     fn get_key(&mut self, reg: u8) {
-        println!("V{reg:X} := get_key()");
-        self.v[reg as usize] = 1;  // WRITEME: wait for a real key
-        self.pc += 2;
+        if let Some(n) = self.kbd_queue.pop_front() {
+            self.pc += 2;
+            self.v[reg as usize] = n as u8;
+        } else {
+            self.waiting_for_key = true;
+        }
     }
 
     fn delay_timer(&mut self, reg: u8) {
         self.delay_timer = self.v[reg as usize];
-        // WRITEME: count down the delay timer
+        self.next_tick = SystemTime::now() + TICK;
+        self.last_delay_timer_read = Some(self.delay_timer);
         self.pc += 2;
     }
 
@@ -303,6 +401,8 @@ const FONT: [u8; 80] = [
     0xF0, 0x80, 0xF0, 0x80, 0x80  // F
 ];
 
+const TICK: Duration = Duration::from_micros(1000000/60);
+
 fn main() {
     let filename = std::env::args().nth(1).expect("argv[1]");
     let mut fp = std::fs::File::open(filename).expect("open");
@@ -312,8 +412,22 @@ fn main() {
     buf.append(&mut vec![0; 512-0x50-0x50]);
     fp.read_to_end(&mut buf).expect("read");
     println!("{} bytes read", buf.len());
-    let mut emu = Emulator::new(buf);
+
+    let sdl = sdl2::init().unwrap();
+    let mut canvas = init_video(&sdl);
+    canvas.set_draw_color(Color::BLACK);
+    canvas.clear();
+    canvas.present();
+
+    let mut emu = Emulator::new(sdl, buf);
     loop {
         emu.run();
     }
+}
+
+fn init_video(sdl: &Sdl) -> Canvas<Window> {
+    sdl.video().unwrap()
+        .window("CHIP-8", 640 as u32, 320 as u32)
+        .build().unwrap()
+        .into_canvas().build().unwrap()
 }
