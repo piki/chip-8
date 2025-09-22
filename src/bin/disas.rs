@@ -158,7 +158,7 @@ fn main() {
     buf.append(&mut vec![0; 512]);
     fp.read_to_end(&mut buf).expect("read");
     println!("{} bytes read", buf.len());
-    for addr in (512..buf.len()).step_by(2) {
+    for addr in (512..buf.len() & !1).step_by(2) {
         let instruction = ((buf[addr] as u16) << 8) | buf[addr + 1] as u16;
         print!("{addr:04X} [{instruction:04X}] ");
         decode::decode(instruction, &mut d);
