@@ -33,6 +33,9 @@ struct Emulator {
     /// all of memory.  fonts are stored at 0x50-0x9f, and programs begin at 0x200
     mem: Vec<u8>,
 
+    /// true if the emulator should run at 1khz, false for full speed
+    slow: bool,
+
     /// SDL handle
     sdl: Sdl,
 
@@ -64,7 +67,7 @@ struct Emulator {
 }
 
 impl Emulator {
-    fn new(sdl: Sdl, canvas: Canvas<Window>, mem: Vec<u8>) -> Self {
+    fn new(sdl: Sdl, canvas: Canvas<Window>, slow: bool, mem: Vec<u8>) -> Self {
         let mut mem = mem;
         if mem.len() < 4096 {
             mem.append(&mut vec![0; 4096 - mem.len()]);
@@ -78,6 +81,7 @@ impl Emulator {
             delay_timer: 0,
             sound_timer: 0,
             stack: Vec::new(),
+            slow,
             mem,
             vmem: [[false; 64]; 32],
             vmem_dirty: false,
@@ -129,6 +133,8 @@ impl Emulator {
             ((self.mem[self.pc as usize] as u16) << 8) | self.mem[self.pc as usize + 1] as u16;
         // println!("pc={:03X} op={:04X}", self.pc, instruction);
         decode::decode(instruction, self);
+        if self.slow { sleep(Duration::from_millis(1)); }
+        self.show_vmem();
         if self.delay_timer > 0 && SystemTime::now() >= self.next_tick {
             self.delay_timer -= 1;
             self.next_tick += TICK;
@@ -462,8 +468,15 @@ const FONT: [u8; 80] = [
 const TICK: Duration = Duration::from_micros(1000000 / 60);
 
 fn main() {
-    let filename = std::env::args().nth(1).expect("argv[1]");
-    let mut fp = std::fs::File::open(filename).expect("open");
+    let mut filename: Option<String> = None;
+    let mut slow = false;
+    for arg in std::env::args() {
+        match arg.as_str() {
+            "--slow" => slow = true,
+            _ => filename = Some(arg),
+        }
+    }
+    let mut fp = std::fs::File::open(filename.expect("filename")).expect("open");
     let mut buf: Vec<u8> = Vec::new();
     buf.append(&mut vec![0; 0x50]);
     buf.append(&mut Vec::from(&FONT));
@@ -473,7 +486,7 @@ fn main() {
     let sdl = sdl2::init().unwrap();
     let canvas = init_video(&sdl);
 
-    let mut emu = Emulator::new(sdl, canvas, buf);
+    let mut emu = Emulator::new(sdl, canvas, slow, buf);
     loop {
         emu.run();
     }
