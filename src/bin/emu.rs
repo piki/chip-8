@@ -116,6 +116,11 @@ impl Emulator {
                 if let Some(n) = Self::parse_keycode(keycode) {
                     self.keys_pressed[n as usize] = false;
                 }
+                if let Some(kc) = keycode {
+                    if kc.name() == "S" {
+                        self.slow = !self.slow;
+                    }
+                }
             }
             _ => {}
         }
